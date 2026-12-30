@@ -8,7 +8,7 @@ mod typst;
 pub use error::OgImageError;
 
 use crate::env::var;
-use crate::formatting::{serialize_bytes, serialize_number, serialize_optional_number};
+use crate::formatting::{serialize_number, serialize_optional_bytes, serialize_optional_number};
 use crate::typst::FontCache;
 use ::typst::foundations::{Bytes, Dict, IntoValue};
 use ::typst::syntax::FileId;
@@ -20,8 +20,26 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tracing::{debug, error, info, instrument, warn};
 
+/// The website branding used for the generated image.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    CratesIo,
+    DocsRs,
+}
+
+impl Theme {
+    /// The name that the Typst template uses for this theme.
+    const fn template_name(self) -> &'static str {
+        match self {
+            Self::CratesIo => "crates-io",
+            Self::DocsRs => "docs-rs",
+        }
+    }
+}
+
 /// Data structure containing information needed to generate an OpenGraph image
-/// for a crates.io crate.
+/// for a crate.
 #[derive(Debug, Clone, Serialize)]
 pub struct OgImageData<'a> {
     /// The crate name
@@ -39,9 +57,12 @@ pub struct OgImageData<'a> {
     /// Source lines of code count (optional)
     #[serde(serialize_with = "serialize_optional_number")]
     pub lines_of_code: Option<u32>,
-    /// Package size in bytes
-    #[serde(serialize_with = "serialize_bytes")]
-    pub crate_size: u32,
+    /// Package size in bytes (optional)
+    #[serde(serialize_with = "serialize_optional_bytes")]
+    pub crate_size: Option<u32>,
+    /// Size of the generated documentation in bytes (optional)
+    #[serde(serialize_with = "serialize_optional_bytes")]
+    pub doc_size: Option<u64>,
     /// Total number of releases
     #[serde(serialize_with = "serialize_number")]
     pub releases: u32,
@@ -82,6 +103,7 @@ struct AvatarFile {
 pub struct OgImageGenerator {
     typst_font_path: Option<PathBuf>,
     fonts: OnceLock<Arc<FontCache>>,
+    theme: Theme,
     #[cfg(feature = "oxipng")]
     optimize_png: bool,
 }
@@ -173,6 +195,22 @@ impl OgImageGenerator {
         self.fonts = OnceLock::new();
 
         self.typst_font_path = Some(font_path);
+        self
+    }
+
+    /// Sets the website branding of the generated images.
+    ///
+    /// Defaults to [`Theme::CratesIo`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use crates_io_og_image::{OgImageGenerator, Theme};
+    ///
+    /// let generator = OgImageGenerator::default().with_theme(Theme::DocsRs);
+    /// ```
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
         self
     }
 
@@ -318,7 +356,8 @@ impl OgImageGenerator {
     ///     tags: &["web", "api"],
     ///     authors: &[OgImageAuthorData { name: "user", avatar: None }],
     ///     lines_of_code: Some(5000),
-    ///     crate_size: 100,
+    ///     crate_size: Some(100),
+    ///     doc_size: None,
     ///     releases: 10,
     /// };
     /// let image = generator.generate(data).await?;
@@ -358,10 +397,14 @@ impl OgImageGenerator {
         let json_avatar_map =
             serde_json::to_string(&avatar_map).map_err(OgImageError::JsonSerializationError)?;
 
-        let inputs: Dict = [("data", json_data), ("avatar_map", json_avatar_map)]
-            .into_iter()
-            .map(|(key, value)| (key.into(), value.into_value()))
-            .collect();
+        let inputs: Dict = [
+            ("data", json_data),
+            ("avatar_map", json_avatar_map),
+            ("theme", self.theme.template_name().to_string()),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.into(), value.into_value()))
+        .collect();
 
         let avatar_files: HashMap<FileId, Bytes> = avatars
             .into_iter()
@@ -469,6 +512,7 @@ impl Default for OgImageGenerator {
         Self {
             typst_font_path: None,
             fonts: OnceLock::new(),
+            theme: Theme::default(),
             #[cfg(feature = "oxipng")]
             optimize_png: false,
         }

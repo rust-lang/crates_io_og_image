@@ -25,6 +25,7 @@ macro_rules! asset {
 /// The bundled logo and icon assets.
 const RAW_ASSETS: &[(&str, &[u8])] = &[
     asset!("cargo.png"),
+    asset!("docs-rs-logo.svg"),
     asset!("rust-logo.svg"),
     asset!("code-branch.svg"),
     asset!("code.svg"),
