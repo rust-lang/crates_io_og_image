@@ -1,17 +1,28 @@
 // =============================================================================
-// CRATES.IO OG-IMAGE TEMPLATE
+// OG-IMAGE TEMPLATE
 // =============================================================================
-// This template generates Open Graph images for crates.io crate.
+// This template generates Open Graph images for crates on crates.io and docs.rs.
 
 // =============================================================================
-// COLOR PALETTE
+// DATA LOADING
+// =============================================================================
+// Load data from sys.inputs
+
+#let data = json(bytes(sys.inputs.data))
+#let avatar_map = json(bytes(sys.inputs.at("avatar_map", default: "{}")))
+#let theme = sys.inputs.theme
+
+// =============================================================================
+// THEMES
 // =============================================================================
 
-#let colors = (
+#let colors-crates-io = (
     bg: oklch(97%, 0.0147, 98deg),
     rust-overlay: oklch(36%, 0.07, 144deg, 20%),
     header-bg: oklch(36%, 0.07, 144deg),
+    header-border: none,
     header-text: oklch(100%, 0, 0deg),
+    footer-bg: oklch(36%, 0.07, 144deg),
     primary: oklch(36%, 0.07, 144deg),
     text: oklch(51%, 0.05, 144deg),
     text-light: oklch(60%, 0.05, 144deg),
@@ -20,6 +31,43 @@
     tag-bg: oklch(36%, 0.07, 144deg),
     tag-text: oklch(100%, 0, 0deg),
 )
+
+// The light theme of the docs.rs website
+#let colors-docs-rs = (
+    bg: rgb("#fff"),
+    rust-overlay: rgb("#0003"),
+    header-bg: rgb("#f5f5f5"),
+    header-border: rgb("#ddd"),
+    header-text: rgb("#000"),
+    footer-bg: rgb("#ddd"),
+    primary: rgb("#000"),
+    text: rgb("#000"),
+    text-light: rgb("#777"),
+    avatar-bg: rgb("#fff"),
+    avatar-border: rgb("#ddd"),
+    tag-bg: rgb("#000"),
+    tag-text: rgb("#fff"),
+)
+
+#let themes = (
+    "crates-io": (
+        colors: colors-crates-io,
+        logo: "assets/cargo.png",
+        title: "crates.io",
+        heading-weight: "semibold",
+        description-font: "Fira Sans",
+    ),
+    "docs-rs": (
+        colors: colors-docs-rs,
+        logo: "assets/docs-rs-logo.svg",
+        title: "docs.rs",
+        heading-weight: "medium",
+        description-font: "Source Serif 4",
+    ),
+)
+
+#let (colors, logo, title, heading-weight, description-font) = themes.at(theme)
+#let fallback-fonts = ("Noto Color Emoji", "Noto Sans CJK SC")
 
 // =============================================================================
 // LAYOUT CONSTANTS
@@ -233,11 +281,11 @@
 // Reusable components for consistent styling
 
 #let render-header = {
-    rect(width: 100%, height: header-height, fill: colors.header-bg, {
+    rect(width: 100%, height: header-height, fill: colors.header-bg, stroke: (bottom: colors.header-border), {
         place(left + horizon, dx: 30pt, {
-            box(baseline: 30%, image("assets/cargo.png", width: 35pt))
+            box(baseline: 30%, image(logo, width: 35pt))
             h(10pt)
-            text(size: 22pt, fill: colors.header-text, weight: "semibold")[crates.io]
+            text(size: 22pt, fill: colors.header-text, weight: heading-weight, title)
         })
     })
 }
@@ -264,26 +312,20 @@
 }
 
 // =============================================================================
-// DATA LOADING
-// =============================================================================
-// Load data from sys.inputs
-
-#let data = json(bytes(sys.inputs.data))
-#let avatar_map = json(bytes(sys.inputs.at("avatar_map", default: "{}")))
-
-// =============================================================================
 // MAIN DOCUMENT
 // =============================================================================
 
+// Rendered at 2 pixels per point. Keep in sync with `IMAGE_WIDTH` and
+// `IMAGE_HEIGHT` in `src/lib.rs`.
 #set page(width: 600pt, height: 315pt, margin: 0pt, fill: colors.bg)
-#set text(font: ("Fira Sans", "Noto Color Emoji", "Noto Sans CJK SC"), fill: colors.text)
+#set text(font: ("Fira Sans", ..fallback-fonts), fill: colors.text)
 
-// Header with crates.io branding
+// Header with the branding of the website
 #render-header
 
 // Bottom border accent
 #place(bottom,
-    rect(width: 100%, height: footer-height, fill: colors.header-bg)
+    rect(width: 100%, height: footer-height, fill: colors.footer-bg)
 )
 
 // Rust logo overlay (20% opacity watermark)
@@ -297,7 +339,7 @@
     dy: 60pt,
     block(height: 100% - header-height - footer-height, inset: 35pt, clip: true, {
         // Crate name
-        block(text(size: 36pt, weight: "semibold", fill: colors.primary, truncate_to_width(data.name)))
+        block(text(size: 36pt, weight: heading-weight, fill: colors.primary, truncate_to_width(data.name)))
 
         // Tags
         if data.at("tags", default: ()).len() > 0 {
@@ -313,7 +355,7 @@
 
         // Description
         if data.at("description", default: none) != none {
-            block(text(size: 14pt, weight: "regular", truncate_to_height(normalize_whitespace(data.description), maxHeight: 60pt)))
+            block(text(font: (description-font, ..fallback-fonts), size: 14pt, weight: "regular", truncate_to_height(normalize_whitespace(data.description), maxHeight: 60pt)))
         }
 
         // Authors
@@ -346,6 +388,9 @@
                 }
                 if data.at("crate_size", default: none) != none {
                     render-metadata("Size", data.crate_size, "weight-hanging")
+                }
+                if data.at("doc_size", default: none) != none {
+                    render-metadata("Docs size", data.doc_size, "weight-hanging")
                 }
             })
         )

@@ -8,9 +8,10 @@ use serde::Serializer;
 /// Formats a byte size value into a human-readable string.
 ///
 /// The function follows these rules:
-/// - Uses units: B, KiB and MiB
+/// - Uses units: B, KiB, MiB and GiB
 /// - Switches from B to KiB at 1500 bytes
 /// - Switches from KiB to MiB at 1500 * 1024 bytes
+/// - Switches from MiB to GiB at 1500 * 1024 * 1024 bytes
 /// - Limits the number to a maximum of 4 characters by adjusting decimal places
 ///
 /// # Arguments
@@ -20,9 +21,9 @@ use serde::Serializer;
 /// # Returns
 ///
 /// A formatted string representing the size with appropriate units
-pub fn format_bytes(bytes: u32) -> String {
+pub fn format_bytes(bytes: u64) -> String {
     const THRESHOLD: f64 = 1500.;
-    const UNITS: &[&str] = &["B", "KiB", "MiB"];
+    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB"];
 
     let mut value = bytes as f64;
     let mut unit_index = 0;
@@ -40,7 +41,7 @@ pub fn format_bytes(bytes: u32) -> String {
         return format!("{bytes} {unit}");
     }
 
-    // For KiB and MiB, format with appropriate decimal places
+    // For larger units, format with appropriate decimal places
 
     // Determine number of decimal places to keep number under 4 chars
     if value < 10.0 {
@@ -52,8 +53,14 @@ pub fn format_bytes(bytes: u32) -> String {
     }
 }
 
-pub fn serialize_bytes<S: Serializer>(bytes: &u32, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&format_bytes(*bytes))
+pub fn serialize_optional_bytes<T: Copy + Into<u64>, S: Serializer>(
+    opt_bytes: &Option<T>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match opt_bytes {
+        Some(bytes) => serializer.serialize_str(&format_bytes((*bytes).into())),
+        None => serializer.serialize_none(),
+    }
 }
 
 /// Formats a number with "k" and "M" suffixes for thousands and millions.
@@ -145,6 +152,11 @@ mod tests {
         assert_eq!(format_bytes(52428800), "50.0 MiB");
         assert_eq!(format_bytes(104857600), "100 MiB");
         assert_eq!(format_bytes(1073741824), "1024 MiB");
+
+        // Test gigabytes format (above 1500 * 1024 * 1024 bytes)
+        assert_eq!(format_bytes(1572864000), "1.46 GiB");
+        assert_eq!(format_bytes(5368709120), "5.00 GiB");
+        assert_eq!(format_bytes(107374182400), "100 GiB");
     }
 
     #[test]

@@ -1,4 +1,6 @@
-use crates_io_og_image::{OgImageAuthorData, OgImageData, OgImageGenerator};
+use crates_io_og_image::{
+    IMAGE_HEIGHT, IMAGE_WIDTH, OgImageAuthorData, OgImageData, OgImageGenerator, Theme,
+};
 use mockito::{Server, ServerGuard};
 use tracing::dispatcher::DefaultGuard;
 use tracing::{Level, subscriber};
@@ -71,7 +73,8 @@ fn create_minimal_test_data() -> OgImageData<'static> {
         tags: &[],
         authors: AUTHORS,
         lines_of_code: None,
-        crate_size: 10000,
+        crate_size: Some(10000),
+        doc_size: None,
         releases: 1,
     }
 }
@@ -102,7 +105,8 @@ fn create_escaping_test_data<'a>(authors: &'a [OgImageAuthorData<'a>]) -> OgImag
         ],
         authors,
         lines_of_code: Some(42),
-        crate_size: 256256,
+        crate_size: Some(256256),
+        doc_size: None,
         releases: 5,
     }
 }
@@ -145,7 +149,8 @@ fn create_overflow_test_data<'a>(authors: &'a [OgImageAuthorData<'a>]) -> OgImag
         ],
         authors,
         lines_of_code: Some(147000),
-        crate_size: 2847123,
+        crate_size: Some(2847123),
+        doc_size: None,
         releases: 1432,
     }
 }
@@ -161,14 +166,20 @@ fn create_simple_test_data() -> OgImageData<'static> {
         tags: &["testing", "og-image"],
         authors: AUTHORS,
         lines_of_code: Some(1000),
-        crate_size: 42012,
+        crate_size: Some(42012),
+        doc_size: None,
         releases: 1,
     }
 }
 
 async fn generate_image(data: OgImageData<'_>) -> Vec<u8> {
-    let generator =
-        OgImageGenerator::from_environment().expect("Failed to create OgImageGenerator");
+    generate_themed_image(data, Theme::default()).await
+}
+
+async fn generate_themed_image(data: OgImageData<'_>, theme: Theme) -> Vec<u8> {
+    let generator = OgImageGenerator::from_environment()
+        .expect("Failed to create OgImageGenerator")
+        .with_theme(theme);
 
     // Snapshots are optimized PNGs, so the tests must opt into optimization.
     // The `cfg` keeps the test binary compiling under `--no-default-features`.
@@ -179,6 +190,19 @@ async fn generate_image(data: OgImageData<'_>) -> Vec<u8> {
         .generate(data)
         .await
         .expect("Failed to generate image")
+}
+
+#[tokio::test]
+async fn test_image_size() {
+    let _guard = init_tracing();
+
+    for theme in [Theme::CratesIo, Theme::DocsRs] {
+        let png = generate_themed_image(create_minimal_test_data(), theme).await;
+
+        // The IHDR chunk stores the width and height as big-endian integers.
+        assert_eq!(png[16..20], IMAGE_WIDTH.to_be_bytes());
+        assert_eq!(png[20..24], IMAGE_HEIGHT.to_be_bytes());
+    }
 }
 
 #[tokio::test]
@@ -247,7 +271,8 @@ async fn test_generate_og_image_with_404_avatar() {
         tags: &["testing"],
         authors: &authors,
         lines_of_code: Some(1000),
-        crate_size: 42012,
+        crate_size: Some(42012),
+        doc_size: None,
         releases: 1,
     };
 
@@ -274,7 +299,8 @@ async fn test_generate_og_image_unicode_truncation() {
         tags: &["codec", "adder", "event-representation"],
         authors: AUTHORS,
         lines_of_code: Some(5000),
-        crate_size: 128000,
+        crate_size: Some(128000),
+        doc_size: None,
         releases: 3,
     };
 
@@ -303,7 +329,8 @@ async fn test_generate_og_image_asian_text_description() {
         ],
         authors: AUTHORS,
         lines_of_code: Some(8000),
-        crate_size: 256000,
+        crate_size: Some(256000),
+        doc_size: None,
         releases: 12,
     };
 
@@ -327,10 +354,39 @@ async fn test_generate_og_image_whitespace_handling() {
         tags: &["whitespace", "testing", "normalization"],
         authors: AUTHORS,
         lines_of_code: Some(1500),
-        crate_size: 50000,
+        crate_size: Some(50000),
+        doc_size: None,
         releases: 2,
     };
 
     let image_data = generate_image(data).await;
     insta::assert_binary_snapshot!("whitespace-handling.png", image_data);
+}
+
+#[tokio::test]
+async fn test_generate_og_image_docs_rs_theme() {
+    let _guard = init_tracing();
+
+    let server = create_mock_avatar_server().await;
+    let server_url = server.url();
+
+    let authors = vec![
+        author_with_avatar("test-user", format!("{server_url}/test-avatar.png")),
+        author("other-user"),
+    ];
+    let data = OgImageData {
+        name: "test-crate",
+        version: "1.0.0",
+        description: Some("A test crate for OpenGraph image generation"),
+        license: Some("MIT OR Apache-2.0"),
+        tags: &[],
+        authors: &authors,
+        lines_of_code: None,
+        crate_size: None,
+        doc_size: Some(250_000_000),
+        releases: 208,
+    };
+
+    let image_data = generate_themed_image(data, Theme::DocsRs).await;
+    insta::assert_binary_snapshot!("docs_rs_theme.png", image_data);
 }

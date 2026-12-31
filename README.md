@@ -1,6 +1,6 @@
 # crates_io_og_image
 
-A Rust crate for generating Open Graph images for crates.io packages.
+A Rust crate for generating Open Graph images for crates on crates.io and docs.rs.
 
 ![Example OG Image](tests/snapshots/generate__generated_og_image.snap.png)
 
@@ -9,19 +9,20 @@ A Rust crate for generating Open Graph images for crates.io packages.
 
 ## Overview
 
-`crates_io_og_image` is a specialized library for generating visually appealing Open Graph images for Rust crates. These images are designed to be displayed when crates.io links are shared on social media platforms, providing rich visual context about the crate including its name, description, authors, and key metrics.
+`crates_io_og_image` is a specialized library for generating visually appealing Open Graph images for Rust crates. These images are designed to be displayed when crates.io or docs.rs links are shared on social media platforms, providing rich visual context about the crate including its name, description, authors, and key metrics.
 
 The generated images include:
 
 - Crate name and description
 - Tags/keywords
 - Author information with avatars (when available)
-- Key metrics (releases, latest version, license, lines of code, size)
-- Consistent crates.io branding
+- Key metrics (releases, latest version, license, lines of code, crate size, documentation size)
+- Branding for crates.io (default) or docs.rs, selected with `OgImageGenerator::with_theme()`
 
 ## Requirements
 
 - The [Fira Sans](https://github.com/mozilla/Fira) font must be installed on your system (or configured via the `TYPST_FONT_PATH` environment variable).
+- The [Source Serif 4](https://github.com/adobe-fonts/source-serif) font must also be installed for the docs.rs theme.
 - The [Noto CJK](https://github.com/notofonts/noto-cjk) font may optionally be installed for CJK character support.
 - The [Noto Color Emoji](https://github.com/googlefonts/noto-emoji/) font may optionally be installed for Emoji support.
 
@@ -51,7 +52,8 @@ async fn main() -> Result<(), OgImageError> {
             ),
         ],
         lines_of_code: Some(2000),
-        crate_size: 75,
+        crate_size: Some(75),
+        doc_size: None,
         releases: 5,
     };
 

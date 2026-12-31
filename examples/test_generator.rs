@@ -38,7 +38,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ),
         ],
         lines_of_code: Some(2000),
-        crate_size: 75,
+        crate_size: Some(75),
+        doc_size: None,
         releases: 5,
     };
     match generator.generate(data).await {

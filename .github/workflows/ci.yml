@@ -33,6 +33,9 @@ jobs:
         unzip -q "4.202.zip"
         mv Fira-4.202/otf/*.otf .fonts/
 
+        # Download Source Serif font
+        wget -q "https://github.com/adobe-fonts/source-serif/raw/refs/tags/4.005R/OTF/SourceSerif4-Regular.otf" -O .fonts/SourceSerif4-Regular.otf
+
         # Download Noto CJK font
         wget -q "https://github.com/notofonts/noto-cjk/raw/refs/tags/Sans2.004/Sans/OTC/NotoSansCJK-Regular.ttc" -O .fonts/NotoSansCJK-Regular.ttc
 
