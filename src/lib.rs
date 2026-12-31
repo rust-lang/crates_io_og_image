@@ -20,6 +20,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tracing::{debug, error, info, instrument, warn};
 
+/// Width of the generated images in pixels.
+pub const IMAGE_WIDTH: u32 = 1200;
+
+/// Height of the generated images in pixels.
+pub const IMAGE_HEIGHT: u32 = 630;
+
 /// The website branding used for the generated image.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Theme {

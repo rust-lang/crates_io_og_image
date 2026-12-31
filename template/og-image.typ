@@ -315,6 +315,8 @@
 // MAIN DOCUMENT
 // =============================================================================
 
+// Rendered at 2 pixels per point. Keep in sync with `IMAGE_WIDTH` and
+// `IMAGE_HEIGHT` in `src/lib.rs`.
 #set page(width: 600pt, height: 315pt, margin: 0pt, fill: colors.bg)
 #set text(font: ("Fira Sans", ..fallback-fonts), fill: colors.text)
 

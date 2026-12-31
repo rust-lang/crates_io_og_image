@@ -1,4 +1,6 @@
-use crates_io_og_image::{OgImageAuthorData, OgImageData, OgImageGenerator, Theme};
+use crates_io_og_image::{
+    IMAGE_HEIGHT, IMAGE_WIDTH, OgImageAuthorData, OgImageData, OgImageGenerator, Theme,
+};
 use mockito::{Server, ServerGuard};
 use tracing::dispatcher::DefaultGuard;
 use tracing::{Level, subscriber};
@@ -188,6 +190,19 @@ async fn generate_themed_image(data: OgImageData<'_>, theme: Theme) -> Vec<u8> {
         .generate(data)
         .await
         .expect("Failed to generate image")
+}
+
+#[tokio::test]
+async fn test_image_size() {
+    let _guard = init_tracing();
+
+    for theme in [Theme::CratesIo, Theme::DocsRs] {
+        let png = generate_themed_image(create_minimal_test_data(), theme).await;
+
+        // The IHDR chunk stores the width and height as big-endian integers.
+        assert_eq!(png[16..20], IMAGE_WIDTH.to_be_bytes());
+        assert_eq!(png[20..24], IMAGE_HEIGHT.to_be_bytes());
+    }
 }
 
 #[tokio::test]
