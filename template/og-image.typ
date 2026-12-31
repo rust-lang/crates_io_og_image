@@ -143,6 +143,7 @@
 #let render-author(author) = {
     if author.avatar != none {
         h(0.2em)
+        // 1.5em is 30px in the PNG. Keep `AVATAR_DOWNLOAD_SIZE` in `src/lib.rs` larger than that.
         box(baseline: 30%, [#render-avatar(author.avatar, size: 1.5em)])
         h(0.2em)
     }

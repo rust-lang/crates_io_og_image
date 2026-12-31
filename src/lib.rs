@@ -12,13 +12,29 @@ use crate::formatting::{serialize_bytes, serialize_number, serialize_optional_nu
 use crate::typst::FontCache;
 use ::typst::foundations::{Bytes, Dict, IntoValue};
 use ::typst::syntax::FileId;
-use reqwest::StatusCode;
+use futures_util::future::try_join_all;
+use reqwest::{StatusCode, Url};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tracing::{debug, error, info, instrument, warn};
+
+/// Pixel size requested for GitHub avatars.
+///
+/// The rendered size is set in `render-author` in `template/og-image.typ`:
+/// 1.5em of 10pt text at 2 pixels per point, so 30px. This is about twice that,
+/// to leave some headroom for clean downscaling. Update it when changing the
+/// size in the template.
+const AVATAR_DOWNLOAD_SIZE: u32 = 64;
+
+/// Time limit for each avatar download, including connecting and reading the body.
+const AVATAR_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// User agent sent with avatar downloads.
+const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
 /// Data structure containing information needed to generate an OpenGraph image
 /// for a crates.io crate.
@@ -78,8 +94,26 @@ struct AvatarFile {
     bytes: Bytes,
 }
 
+/// Requests GitHub-hosted avatars in [`AVATAR_DOWNLOAD_SIZE`], leaving other URLs unchanged.
+fn resize_avatar_url(url: &mut Url) {
+    if url.host_str() != Some("avatars.githubusercontent.com") {
+        return;
+    }
+
+    // GitHub uses the first `s` parameter, so an existing one must be replaced.
+    let original = url.clone();
+    url.query_pairs_mut()
+        .clear()
+        .extend_pairs(original.query_pairs().filter(|(key, _)| key != "s"))
+        .append_pair("s", &AVATAR_DOWNLOAD_SIZE.to_string());
+}
+
 /// Generator for creating OpenGraph images using the Typst typesetting system.
+///
+/// Reuse one generator for multiple images to share its font cache and HTTP
+/// connection pool.
 pub struct OgImageGenerator {
+    client: reqwest::Client,
     typst_font_path: Option<PathBuf>,
     fonts: OnceLock<Arc<FontCache>>,
     #[cfg(feature = "oxipng")]
@@ -204,96 +238,105 @@ impl OgImageGenerator {
             .clone()
     }
 
-    /// Downloads the avatars referenced by the authors.
+    /// Downloads the avatars referenced by the authors, in parallel.
     ///
-    /// URL-based avatars are downloaded into memory and their image format is
-    /// detected to pick a file extension. Avatars that return 404 or have an
-    /// unsupported format are skipped. Returns one [`AvatarFile`] per
-    /// successfully downloaded avatar.
+    /// Returns one [`AvatarFile`] per successfully downloaded avatar. The first
+    /// error aborts the remaining downloads.
     #[instrument(skip(self, data), fields(krate.name = %data.name))]
     async fn process_avatars(
         &self,
         data: &OgImageData<'_>,
     ) -> Result<Vec<AvatarFile>, OgImageError> {
-        let mut avatars = Vec::new();
+        Ok(try_join_all(
+            data.authors
+                .iter()
+                .enumerate()
+                .filter_map(|(index, author)| {
+                    let avatar_url = author.avatar.as_deref()?;
+                    Some(self.download_avatar(index, avatar_url))
+                }),
+        )
+        .await?
+        .into_iter()
+        .flatten()
+        .collect())
+    }
 
-        let client = reqwest::Client::new();
-        for (index, author) in data.authors.iter().enumerate() {
-            if let Some(avatar) = &author.avatar {
-                debug!(
-                    author_name = %author.name,
-                    avatar_url = %avatar,
-                    "Processing avatar for author {}", author.name
-                );
+    /// Downloads a single avatar into memory.
+    ///
+    /// The image format is detected to pick a file extension. Returns `None` for
+    /// avatars that return 404 or have an unsupported format.
+    #[instrument(skip(self))]
+    async fn download_avatar(
+        &self,
+        index: usize,
+        url: &str,
+    ) -> Result<Option<AvatarFile>, OgImageError> {
+        // Download the avatar from the URL
+        debug!("Downloading avatar");
+        let mut request = self
+            .client
+            .get(url)
+            .build()
+            .map_err(OgImageError::AvatarDownloadError)?;
+        resize_avatar_url(request.url_mut());
 
-                // Download the avatar from the URL
-                debug!(url = %avatar, "Downloading avatar from URL: {avatar}");
-                let response = client
-                    .get(avatar.as_ref())
-                    .send()
-                    .await
-                    .map_err(OgImageError::AvatarDownloadError)?;
+        let response = self
+            .client
+            .execute(request)
+            .await
+            .map_err(OgImageError::AvatarDownloadError)?;
 
-                let status = response.status();
-                if status == StatusCode::NOT_FOUND {
-                    warn!(url = %avatar, "Avatar URL returned 404 Not Found");
-                    continue; // Skip this avatar if not found
-                }
-
-                if let Err(err) = response.error_for_status_ref() {
-                    return Err(OgImageError::AvatarDownloadError(err));
-                }
-
-                let content_length = response.content_length();
-                debug!(
-                    url = %avatar,
-                    content_length = ?content_length,
-                    status = %response.status(),
-                    "Avatar download response received"
-                );
-
-                let bytes = response.bytes().await;
-                let bytes = bytes.map_err(|err| {
-                    error!(url = %avatar, error = %err, "Failed to read avatar response bytes");
-                    OgImageError::AvatarDownloadError(err)
-                })?;
-
-                debug!(url = %avatar, size_bytes = bytes.len(), "Avatar downloaded successfully");
-
-                // Detect the image format and determine the appropriate file extension
-                let Some(extension) = Self::detect_image_format(&bytes) else {
-                    // Format not supported, log warning with first 20 bytes for debugging
-                    let debug_bytes = &bytes[..bytes.len().min(20)];
-                    let hex_bytes = debug_bytes
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-
-                    warn!("Unsupported avatar format at {avatar}, first 20 bytes: {hex_bytes}");
-
-                    // Skip this avatar and continue with the next one
-                    continue;
-                };
-
-                let filename = format!("avatar_{index}.{extension}");
-
-                debug!(
-                    author_name = %author.name,
-                    avatar_url = %avatar,
-                    size_bytes = bytes.len(),
-                    "Avatar processed successfully"
-                );
-
-                avatars.push(AvatarFile {
-                    source: avatar.to_string(),
-                    filename,
-                    bytes: Bytes::new(bytes),
-                });
-            }
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND {
+            warn!("Avatar URL returned 404 Not Found");
+            return Ok(None); // Skip this avatar if not found
         }
 
-        Ok(avatars)
+        if let Err(err) = response.error_for_status_ref() {
+            return Err(OgImageError::AvatarDownloadError(err));
+        }
+
+        let content_length = response.content_length();
+        debug!(
+            content_length = ?content_length,
+            status = %response.status(),
+            "Avatar download response received"
+        );
+
+        let bytes = response.bytes().await;
+        let bytes = bytes.map_err(|err| {
+            error!(error = %err, "Failed to read avatar response bytes");
+            OgImageError::AvatarDownloadError(err)
+        })?;
+
+        debug!(size_bytes = bytes.len(), "Avatar downloaded successfully");
+
+        // Detect the image format and determine the appropriate file extension
+        let Some(extension) = Self::detect_image_format(&bytes) else {
+            // Format not supported, log warning with first 20 bytes for debugging
+            let debug_bytes = &bytes[..bytes.len().min(20)];
+            let hex_bytes = debug_bytes
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            warn!("Unsupported avatar format, first 20 bytes: {hex_bytes}");
+
+            // Skip this avatar
+            return Ok(None);
+        };
+
+        let filename = format!("avatar_{index}.{extension}");
+
+        debug!(size_bytes = bytes.len(), "Avatar processed successfully");
+
+        Ok(Some(AvatarFile {
+            source: url.to_string(),
+            filename,
+            bytes: Bytes::new(bytes),
+        }))
     }
 
     /// Generates an OpenGraph image using the provided data.
@@ -467,10 +510,43 @@ impl Default for OgImageGenerator {
     /// Creates a default `OgImageGenerator` using system font discovery.
     fn default() -> Self {
         Self {
+            // Only fails if the TLS backend can't be initialized, where
+            // `Client::new()` would panic too.
+            client: reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .timeout(AVATAR_DOWNLOAD_TIMEOUT)
+                .build()
+                .expect("failed to initialize HTTP client"),
             typst_font_path: None,
             fonts: OnceLock::new(),
             #[cfg(feature = "oxipng")]
             optimize_png: false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resize_avatar_url() {
+        #[track_caller]
+        fn check(url: &str, expected: &str) {
+            let mut url = Url::parse(url).unwrap();
+            resize_avatar_url(&mut url);
+            assert_eq!(url.as_str(), expected);
+        }
+
+        let github = "https://avatars.githubusercontent.com/u/1";
+        check(github, &format!("{github}?s=64"));
+        check(&format!("{github}?v=4"), &format!("{github}?v=4&s=64"));
+        check(
+            &format!("{github}?s=400&v=4"),
+            &format!("{github}?v=4&s=64"),
+        );
+
+        let other = "https://example.com/avatar.png?s=400";
+        check(other, other);
     }
 }
